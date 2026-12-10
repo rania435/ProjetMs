@@ -1,0 +1,148 @@
+# Orchestration de l'architecture microservices (test du 3/12)
+# Une seule commande : docker compose up -d --build
+#
+#   Eureka Server  : 8761  (demarre en premier)
+#   candidat-service (ms-student-service) x2 instances : 8081 et 8082
+#   gestion-reservation (ms-reservation-service)      : service 8083 (host 8084)
+#   API Gateway    : service 9000 (host 9002) - routage dynamique via Eureka
+#
+# Les services se rejoignent par leur nom de conteneur sur le reseau "microservices".
+
+name: microservices-docker
+
+networks:
+  microservices:
+    driver: bridge
+
+services:
+
+  # ---------------------------------------------------------------
+  # 1. Eureka Server - toujours demarre en premier
+  # ---------------------------------------------------------------
+  eureka:
+    build: ../EurekaServeur
+    image: eurekaserveur:latest
+    container_name: eureka
+    ports:
+      - "8761:8761"
+    networks:
+      - microservices
+    environment:
+      - EUREKA_URL=http://eureka:8761/eureka/
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+  # ---------------------------------------------------------------
+  # 2. ms-student-service - instance 1 (port 8081)
+  # ---------------------------------------------------------------
+  candidat-service-1:
+    build: ../first-MS
+    image: candidat-service:latest
+    container_name: candidat-service-1
+    ports:
+      - "8081:8081"
+    networks:
+      - microservices
+    environment:
+      - EUREKA_URL=http://eureka:8761/eureka/
+      - SERVER_PORT=8081
+      - EUREKA_INSTANCE_PREFER_IPADDRESS=true
+      - SERVER_TOMCAT_ACCESSLOG_ENABLED=true
+      - SERVER_TOMCAT_ACCESSLOG_DIRECTORY=/app/logs
+    depends_on:
+      eureka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+
+  # ---------------------------------------------------------------
+  # 2. ms-student-service - instance 2 (port 8082, MEME image)
+  # ---------------------------------------------------------------
+  candidat-service-2:
+    build: ../first-MS
+    image: candidat-service:latest
+    container_name: candidat-service-2
+    ports:
+      - "8082:8082"
+    networks:
+      - microservices
+    environment:
+      - EUREKA_URL=http://eureka:8761/eureka/
+      - SERVER_PORT=8082
+      - EUREKA_INSTANCE_PREFER_IPADDRESS=true
+      - SERVER_TOMCAT_ACCESSLOG_ENABLED=true
+      - SERVER_TOMCAT_ACCESSLOG_DIRECTORY=/app/logs
+    depends_on:
+      eureka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+
+  # ---------------------------------------------------------------
+  # 3. ms-reservation-service - appelle ms-student-service via OpenFeign
+  # ---------------------------------------------------------------
+  gestion-reservation:
+    build: ../GestionReservation
+    image: gestion-reservation:latest
+    container_name: gestion-reservation
+    ports:
+      # port host 8084 (8083 occupe par pgAdmin d'un autre projet), port service 8083
+      - "8084:8083"
+    networks:
+      - microservices
+    environment:
+      - EUREKA_URL=http://eureka:8761/eureka/
+      - SERVER_PORT=8083
+      - EUREKA_INSTANCE_PREFER_IPADDRESS=true
+    depends_on:
+      eureka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
+
+  # ---------------------------------------------------------------
+  # 4. API Gateway - acces unique vers tous les services
+  # ---------------------------------------------------------------
+  gateway:
+    build: ../Gateway
+    image: gateway:latest
+    container_name: gateway
+    ports:
+      # port host 9002 (9000-9001 occupes par MinIO d'un autre projet), port service 9000
+      - "9002:9000"
+    networks:
+      - microservices
+    environment:
+      - EUREKA_URL=http://eureka:8761/eureka/
+      - EUREKA_INSTANCE_PREFER_IPADDRESS=true
+    depends_on:
+      eureka:
+        condition: service_healthy
+      candidat-service-1:
+        condition: service_healthy
+      candidat-service-2:
+        condition: service_healthy
+      gestion-reservation:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9000/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 60s
